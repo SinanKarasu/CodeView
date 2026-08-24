@@ -25,4 +25,24 @@ struct CodeViewTests {
 
         #expect(highlighter.highlights(in: "anything").isEmpty)
     }
+
+    @Test func equivalentLineMarkersHaveStableIdentity() {
+        let first = CodeLineMarker(line: 42, kind: .diagnostic, message: "warning")
+        let second = CodeLineMarker(line: 42, kind: .diagnostic, message: "warning")
+
+        #expect(first == second)
+        #expect(first.id == second.id)
+    }
+
+    @Test func singleLineStringRuleDoesNotConsumeFollowingLines() {
+        let highlighter = CodeHighlighter.regex([
+            RegexHighlightRule(#"'(?:''|[^'\r\n])*'"#, kind: .string),
+        ])
+        let source = "comment with dangling ' apostrophe\n'VALID' NEXT"
+
+        let spans = highlighter.highlights(in: source)
+
+        #expect(spans.count == 1)
+        #expect((source as NSString).substring(with: spans[0].range) == "'VALID'")
+    }
 }

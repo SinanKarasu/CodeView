@@ -53,18 +53,21 @@ public enum CodeLineMarkerKind: String, Hashable, Sendable {
 ///
 /// The debugger owns marker state. `CodeView` only presents it.
 public struct CodeLineMarker: Identifiable, Hashable, Sendable {
-    public let id: UUID
+    /// Semantic identity keeps an unchanged marker stable across SwiftUI body
+    /// evaluations. A fresh UUID here makes `onChange(of: lineMarkers)` fire
+    /// on every redraw and can repeatedly re-highlight a large document.
+    public let id: String
     public var line: Int
     public var kind: CodeLineMarkerKind
     public var message: String?
 
     public init(
-        id: UUID = UUID(),
+        id: String? = nil,
         line: Int,
         kind: CodeLineMarkerKind,
         message: String? = nil
     ) {
-        self.id = id
+        self.id = id ?? "\(kind.rawValue):\(line):\(message ?? "")"
         self.line = line
         self.kind = kind
         self.message = message
