@@ -45,4 +45,22 @@ struct CodeViewTests {
         #expect(spans.count == 1)
         #expect((source as NSString).substring(with: spans[0].range) == "'VALID'")
     }
+
+    @Test func lineLayoutMapsScrolledGutterLocationsToPhysicalLines() {
+        #expect(CodeTypography.lineHeight == 16)
+        #expect(CodeLineLayout.lineCount(in: "one\ntwo\nthree") == 3)
+        #expect(CodeLineLayout.lineCount(in: "") == 1)
+        #expect(CodeLineLayout.line(
+            at: 15,
+            lineCount: 100,
+            contentOffset: 32,
+            lineHeight: CodeTypography.lineHeight,
+            topInset: CodeTypography.topInset) == 3)
+        #expect(CodeLineLayout.visibleLines(
+            lineCount: 3,
+            height: 200,
+            contentOffset: 2_000,
+            lineHeight: CodeTypography.lineHeight,
+            topInset: CodeTypography.topInset) == 3...3)
+    }
 }

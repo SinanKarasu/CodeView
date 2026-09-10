@@ -1,5 +1,30 @@
+import CoreText
 import Foundation
 import SwiftUI
+
+/// Typography shared by the editable text and the independently drawn gutter.
+///
+/// A gutter cannot follow a `TextEditor` by guessing its line pitch: even a
+/// small error accumulates visibly over a long source file. Keep the point size
+/// explicit and derive the line fragment height from the corresponding system
+/// font metrics instead.
+enum CodeTypography {
+    static let pointSize: CGFloat = 13
+    static let editorFont = Font.system(size: pointSize, design: .monospaced)
+    static let lineHeight: CGFloat = {
+        guard let font = CTFontCreateUIFontForLanguage(.system, pointSize, nil) else {
+            return 16
+        }
+        return ceil(
+            CTFontGetAscent(font)
+                + CTFontGetDescent(font)
+                + CTFontGetLeading(font))
+    }()
+
+    /// SwiftUI's text editor begins its first line eight points below its top
+    /// edge on the supported Apple platforms.
+    static let topInset: CGFloat = 8
+}
 
 /// A SwiftUI-only attributed source editor.
 ///
@@ -10,48 +35,76 @@ public struct CodeView: View {
     private let highlighter: CodeHighlighter
     private let lineMarkers: [CodeLineMarker]
     private let theme: CodeViewTheme
+    private let showsLineNumbers: Bool
+    private let onLineNumberTap: ((Int) -> Void)?
 
     @State private var presentedText: AttributedString
     @State private var selection = AttributedTextSelection()
     @State private var presentedMarkers: [PresentedLineMarker] = []
+    @State private var verticalScrollOffset: CGFloat = 0
 
     public init(
         source: Binding<String>,
         highlighter: CodeHighlighter = .plain,
         lineMarkers: [CodeLineMarker] = [],
-        theme: CodeViewTheme = .default
+        theme: CodeViewTheme = .default,
+        showsLineNumbers: Bool = false,
+        onLineNumberTap: ((Int) -> Void)? = nil
     ) {
         _source = source
         self.highlighter = highlighter
         self.lineMarkers = lineMarkers
         self.theme = theme
+        self.showsLineNumbers = showsLineNumbers
+        self.onLineNumberTap = onLineNumberTap
         _presentedText = State(initialValue: AttributedString(source.wrappedValue))
     }
 
     public var body: some View {
+        HStack(spacing: 0) {
+            if showsLineNumbers {
+                CodeLineNumberGutter(
+                    source: source,
+                    markers: lineMarkers,
+                    verticalScrollOffset: verticalScrollOffset,
+                    onTap: onLineNumberTap
+                )
+                Divider()
+            }
+
+            textEditor
+        }
+    }
+
+    private var textEditor: some View {
         TextEditor(text: $presentedText, selection: $selection)
-            .font(.system(.body, design: .monospaced))
-            .autocorrectionDisabled()
-            .codeInputAutocapitalizationDisabled()
-            .textInputFormattingControlVisibility(.hidden, for: .all)
-            .onAppear {
-                synchronizeFromSource(source)
-            }
-            .onChange(of: source) { _, newSource in
-                synchronizeFromSource(newSource)
-            }
-            .onChange(of: String(presentedText.characters)) { _, editedSource in
-                // A source synchronization replaces the attributed value and
-                // arrives here too. It has already been highlighted by
-                // `synchronizeFromSource`; only actual character edits need a
-                // second presentation pass.
-                guard source != editedSource else { return }
-                source = editedSource
-                applyPresentation(to: editedSource)
-            }
-            .onChange(of: lineMarkers) { _, _ in
-                applyMarkerProjection(to: String(presentedText.characters))
-            }
+        .font(CodeTypography.editorFont)
+        .autocorrectionDisabled()
+        .codeInputAutocapitalizationDisabled()
+        .textInputFormattingControlVisibility(.hidden, for: .all)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { _, newOffset in
+            verticalScrollOffset = newOffset
+        }
+        .onAppear {
+            synchronizeFromSource(source)
+        }
+        .onChange(of: source) { _, newSource in
+            synchronizeFromSource(newSource)
+        }
+        .onChange(of: String(presentedText.characters)) { _, editedSource in
+            // A source synchronization replaces the attributed value and
+            // arrives here too. It has already been highlighted by
+            // `synchronizeFromSource`; only actual character edits need a
+            // second presentation pass.
+            guard source != editedSource else { return }
+            source = editedSource
+            applyPresentation(to: editedSource)
+        }
+        .onChange(of: lineMarkers) { _, _ in
+            applyMarkerProjection(to: String(presentedText.characters))
+        }
     }
 
     private func synchronizeFromSource(_ newSource: String) {
@@ -154,6 +207,146 @@ public struct CodeView: View {
     }
 
     private static func priority(_ kind: CodeLineMarkerKind?) -> Int {
+        switch kind {
+        case .diagnostic: return 1
+        case .breakpoint: return 2
+        case .execution: return 3
+        case nil: return 0
+        }
+    }
+}
+
+/// A SwiftUI-only source gutter. `TextEditor` remains the sole owner of the
+/// document and its scrolling; the gutter observes that scroll geometry and
+/// draws only the visible physical line numbers in a Canvas. One spatial tap
+/// is enough for thousands of lines, so a large source file does not create a
+/// button view for every line.
+private struct CodeLineNumberGutter: View {
+    let source: String
+    let markers: [CodeLineMarker]
+    let verticalScrollOffset: CGFloat
+    let onTap: ((Int) -> Void)?
+
+    private let lineHeight = CodeTypography.lineHeight
+    private let topInset = CodeTypography.topInset
+
+    private var lineCount: Int { CodeLineLayout.lineCount(in: source) }
+
+    private var width: CGFloat {
+        CGFloat(max(3, String(lineCount).count)) * 8 + 20
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let visible = CodeLineLayout.visibleLines(
+                lineCount: lineCount,
+                height: size.height,
+                contentOffset: verticalScrollOffset,
+                lineHeight: lineHeight,
+                topInset: topInset)
+            let markerKinds = markerKindByLine
+
+            for line in visible {
+                let kind = markerKinds[line]
+                let centerY = topInset
+                    + CGFloat(line - 1) * lineHeight
+                    - verticalScrollOffset
+                    + lineHeight / 2
+
+                if kind == .breakpoint {
+                    let highlight = CGRect(
+                        x: 5,
+                        y: centerY - lineHeight / 2 + 1,
+                        width: size.width - 10,
+                        height: lineHeight - 2)
+                    context.fill(
+                        Path(roundedRect: highlight, cornerRadius: 4),
+                        with: .color(.green.opacity(0.18)))
+                }
+
+                let color: Color = switch kind {
+                case .breakpoint: .green
+                case .execution: .yellow
+                case .diagnostic: .orange
+                case nil: .secondary
+                }
+                let weight: Font.Weight = kind == nil ? .regular : .semibold
+                let number = Text(String(line))
+                    .font(.system(
+                        size: CodeTypography.pointSize,
+                        weight: weight,
+                        design: .monospaced))
+                    .foregroundStyle(color)
+                context.draw(number, at: CGPoint(x: size.width - 8, y: centerY),
+                             anchor: .trailing)
+            }
+        }
+        .frame(width: width)
+        .background(.background.secondary)
+        .contentShape(Rectangle())
+        .gesture(SpatialTapGesture().onEnded { value in
+            guard let onTap else { return }
+            let line = CodeLineLayout.line(
+                at: value.location.y,
+                lineCount: lineCount,
+                contentOffset: verticalScrollOffset,
+                lineHeight: lineHeight,
+                topInset: topInset)
+            if let line { onTap(line) }
+        })
+        .accessibilityLabel("Source line numbers")
+        .help(onTap == nil ? "Source line numbers" : "Click an executable line to toggle a breakpoint")
+    }
+
+    private var markerKindByLine: [Int: CodeLineMarkerKind] {
+        var result: [Int: CodeLineMarkerKind] = [:]
+        for marker in markers where marker.line > 0 && marker.line <= lineCount {
+            if CodeLineLayout.priority(marker.kind) >= CodeLineLayout.priority(result[marker.line]) {
+                result[marker.line] = marker.kind
+            }
+        }
+        return result
+    }
+}
+
+enum CodeLineLayout {
+    static func lineCount(in source: String) -> Int {
+        guard !source.isEmpty else { return 1 }
+        return source.utf8.reduce(into: 1) { count, byte in
+            if byte == 10 { count += 1 }
+        }
+    }
+
+    static func line(
+        at y: CGFloat,
+        lineCount: Int,
+        contentOffset: CGFloat,
+        lineHeight: CGFloat,
+        topInset: CGFloat
+    ) -> Int? {
+        let contentY = y + contentOffset - topInset
+        guard contentY >= 0 else { return nil }
+        let line = Int(contentY / lineHeight) + 1
+        return (1...lineCount).contains(line) ? line : nil
+    }
+
+    static func visibleLines(
+        lineCount: Int,
+        height: CGFloat,
+        contentOffset: CGFloat,
+        lineHeight: CGFloat,
+        topInset: CGFloat
+    ) -> ClosedRange<Int> {
+        let first = min(
+            lineCount,
+            max(1, Int(floor((contentOffset - topInset) / lineHeight)) + 1))
+        let last = min(
+            lineCount,
+            max(first, Int(ceil((contentOffset + height - topInset) / lineHeight)) + 1))
+        return first...last
+    }
+
+    static func priority(_ kind: CodeLineMarkerKind?) -> Int {
         switch kind {
         case .diagnostic: return 1
         case .breakpoint: return 2
