@@ -20,6 +20,10 @@ CodeView(
 parser. The included regex adapter is useful for prototypes: rules have array
 order priority, invalid expressions are ignored, and claimed ranges are kept
 as intervals so large documents do not pay per-character bookkeeping costs.
+Highlighting is debounced and evaluated away from the main actor. A result is
+applied only if it still belongs to the current source revision, so a generated
+lexer can service a large document without blocking typing or repainting stale
+text.
 
 The optional gutter follows the editor's vertical scroll geometry and draws
 only visible physical line numbers. Breakpoint, execution, and diagnostic

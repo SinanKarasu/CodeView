@@ -42,6 +42,8 @@ public struct CodeView: View {
     @State private var selection = AttributedTextSelection()
     @State private var presentedMarkers: [PresentedLineMarker] = []
     @State private var verticalScrollOffset: CGFloat = 0
+    @State private var highlightRevision = 0
+    @State private var highlightTask: Task<Void, Never>?
 
     public init(
         source: Binding<String>,
@@ -100,10 +102,13 @@ public struct CodeView: View {
             // second presentation pass.
             guard source != editedSource else { return }
             source = editedSource
-            applyPresentation(to: editedSource)
+            schedulePresentation(for: editedSource)
         }
         .onChange(of: lineMarkers) { _, _ in
             applyMarkerProjection(to: String(presentedText.characters))
+        }
+        .onDisappear {
+            highlightTask?.cancel()
         }
     }
 
@@ -111,11 +116,38 @@ public struct CodeView: View {
         if String(presentedText.characters) != newSource {
             presentedText = AttributedString(newSource)
         }
-        applyPresentation(to: newSource)
+        schedulePresentation(for: newSource)
     }
 
-    private func applyPresentation(to plainSource: String) {
-        let spans = highlighter.highlights(in: plainSource)
+    /// Lexer-backed highlighters can take noticeable time on a large source
+    /// file. Debounce edits, perform classification away from the main actor,
+    /// and accept a result only when it still describes the current revision.
+    private func schedulePresentation(for plainSource: String) {
+        highlightRevision += 1
+        let revision = highlightRevision
+        highlightTask?.cancel()
+        let highlighter = highlighter
+
+        highlightTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(80))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            let spans = await Task.detached(priority: .userInitiated) {
+                highlighter.highlights(in: plainSource)
+            }.value
+            guard !Task.isCancelled,
+                  revision == highlightRevision,
+                  String(presentedText.characters) == plainSource
+            else { return }
+            applyPresentation(spans, to: plainSource)
+        }
+    }
+
+    private func applyPresentation(_ spans: [CodeHighlightSpan], to plainSource: String) {
         let markerRanges = lineMarkerRanges(in: plainSource)
 
         presentedText.transform(updating: &selection) { text in
