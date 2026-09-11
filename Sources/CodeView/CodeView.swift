@@ -24,6 +24,11 @@ enum CodeTypography {
     /// SwiftUI's text editor begins its first line eight points below its top
     /// edge on the supported Apple platforms.
     static let topInset: CGFloat = 8
+
+    /// Canvas centers a resolved `Text` by its typographic bounds, whereas the
+    /// text system places glyphs on a baseline. Correct the resulting optical
+    /// difference so gutter digits share the editor's apparent baseline.
+    static let gutterBaselineCorrection: CGFloat = -1
 }
 
 /// A SwiftUI-only attributed source editor.
@@ -280,7 +285,7 @@ private struct CodeLineNumberGutter: View {
 
             for line in visible {
                 let kind = markerKinds[line]
-                let centerY = topInset
+                let lineCenterY = topInset
                     + CGFloat(line - 1) * lineHeight
                     - verticalScrollOffset
                     + lineHeight / 2
@@ -288,7 +293,7 @@ private struct CodeLineNumberGutter: View {
                 if kind == .breakpoint {
                     let highlight = CGRect(
                         x: 5,
-                        y: centerY - lineHeight / 2 + 1,
+                        y: lineCenterY - lineHeight / 2 + 1,
                         width: size.width - 10,
                         height: lineHeight - 2)
                     context.fill(
@@ -309,8 +314,14 @@ private struct CodeLineNumberGutter: View {
                         weight: weight,
                         design: .monospaced))
                     .foregroundStyle(color)
-                context.draw(number, at: CGPoint(x: size.width - 8, y: centerY),
-                             anchor: .trailing)
+                context.draw(
+                    number,
+                    at: CGPoint(
+                        x: size.width - 8,
+                        y: lineCenterY + CodeTypography.gutterBaselineCorrection
+                    ),
+                    anchor: .trailing
+                )
             }
         }
         .frame(width: width)
