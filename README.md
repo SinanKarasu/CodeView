@@ -29,9 +29,8 @@ The optional gutter follows the editor's vertical scroll geometry and draws
 only visible physical line numbers. Breakpoint, execution, and diagnostic
 markers are projected into both the source background and gutter. The gutter
 and editor share explicit typography and CoreText-derived line metrics, which
-prevents line-number drift over long documents. A small baseline correction
-accounts for the difference between Canvas's typographic centering and the
-text system's baseline placement.
+prevents line-number drift over long documents. Its vertical origin matches
+the zero-inset attributed TextEditor used by the macOS 27 SDK.
 
 `CodeView` does not parse source and does not assign semantic meaning. A host
 language service owns tokenization, diagnostics, completion, and semantic

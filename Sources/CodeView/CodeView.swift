@@ -21,14 +21,10 @@ enum CodeTypography {
                 + CTFontGetLeading(font))
     }()
 
-    /// SwiftUI's text editor begins its first line eight points below its top
-    /// edge on the supported Apple platforms.
-    static let topInset: CGFloat = 8
-
-    /// Canvas centers a resolved `Text` by its typographic bounds, whereas the
-    /// text system places glyphs on a baseline. Correct the resulting optical
-    /// difference so gutter digits share the editor's apparent baseline.
-    static let gutterBaselineCorrection: CGFloat = -1
+    /// The attributed TextEditor in the macOS 27 SDK places its first line at
+    /// the container origin. Older text-system assumptions used an eight-point
+    /// top inset, which displaced every gutter row by exactly that amount.
+    static let topInset: CGFloat = 0
 }
 
 /// A SwiftUI-only attributed source editor.
@@ -318,7 +314,7 @@ private struct CodeLineNumberGutter: View {
                     number,
                     at: CGPoint(
                         x: size.width - 8,
-                        y: lineCenterY + CodeTypography.gutterBaselineCorrection
+                        y: lineCenterY
                     ),
                     anchor: .trailing
                 )
